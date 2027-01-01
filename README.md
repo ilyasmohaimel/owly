@@ -1,4 +1,17 @@
-# Owly
+# Owly · Frost’s MT7921 fork
+
+AirDrop between an iPhone and an Arch Linux PC with a **MediaTek MT7921** (`14c3:7961`). This fork builds on [Owly](https://github.com/t4t5/owly) and the [stock-driver PAE work](https://github.com/t4t5/owly/pull/149).
+
+| PC Wi-Fi | How AirDrop runs | Verified on Frost’s setup |
+| --- | --- | --- |
+| Connected on channel 149 | Shares the channel without dropping the Wi-Fi connection | Sent an 87.1 MB file to an iPhone in 35.4 s after acceptance on an earlier build |
+| Disconnected from all networks | Uses a temporary hidden AP on the enabled Wi-Fi radio | Received a 130 KB image on channel 149 with the current fallback |
+
+**[Build and configure this fork →](docs/frost-mt7921-setup.md)**
+
+## Upstream Owly guide
+
+The package links below install upstream Owly. Follow the fork guide above to get the MT7921 changes.
 
 https://github.com/user-attachments/assets/b195ce4c-e078-49be-bc13-44a72b6dc189
 
