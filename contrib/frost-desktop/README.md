@@ -7,7 +7,7 @@ This optional frontend uses the Owly CLI and radio service from the fork. It giv
 First follow the [fork setup guide](../../docs/frost-mt7921-setup.md) and check `owly doctor`. On Arch, install the desktop dependencies and build from the repository root:
 
 ```sh
-sudo pacman -S --needed python-pyside6 cmake purpose kcoreaddons
+sudo pacman -S --needed pyside6 cmake purpose kcoreaddons
 cmake -S contrib/frost-desktop -B build/frost-desktop \
   -DFROST_QT_PLUGIN_DIR="$(/usr/lib/qt6/bin/qtpaths --plugin-dir)"
 cmake --build build/frost-desktop

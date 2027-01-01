@@ -13,7 +13,13 @@ Frost’s ASUS ROG Strix G513QY uses the built-in MT7921 and the stock Arch Wi-F
 
 ## Install on Arch
 
-On a fresh setup, build the Arch package from this checkout:
+Use the [one-command installer](../README.md#install-the-fork-on-arch) for a fresh
+Arch setup or a regular upstream `owly` package without custom configuration.
+It installs the fork under the same Arch package name, so it replaces the stock
+package. A later upgrade from another package source can replace the fork again.
+Rerun the installer from the updated fork to restore this build.
+
+For a custom system or a radio-only install, build the Arch package manually:
 
 ```sh
 sudo pacman -S --needed base-devel git hostapd

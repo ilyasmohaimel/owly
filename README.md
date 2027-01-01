@@ -7,6 +7,25 @@ AirDrop between an iPhone and an Arch Linux PC with a **MediaTek MT7921** (`14c3
 | Connected on channel 149 | Shares the channel without dropping the Wi-Fi connection | Sent an 87.1 MB file to an iPhone in 35.4 s after acceptance on an earlier build |
 | Disconnected from all networks | Uses a temporary hidden AP on the enabled Wi-Fi radio | Received a 130 KB image on channel 149 with the current fallback |
 
+### Install the fork on Arch
+
+On an up-to-date Arch install with Git, NetworkManager and a stock MediaTek MT7921
+(`14c3:7961`), run this as your desktop user. Replace `CN` with your actual
+two-letter regulatory country.
+
+```sh
+git clone https://github.com/ilyasmohaimel/owly.git owly-frost && ./owly-frost/packaging/arch/install-frost.sh CN
+```
+
+This builds the fork’s Owly package, configures the detected card, and installs the desktop picker.
+It adds the native Share action if Dolphin is installed and applies the Caelestia toggle
+if the existing layout matches. The installer prompts for sudo and package confirmation.
+
+Use this fork for a matching MT7921 setup or to build the optional desktop picker for an
+existing compatible Owly installation. For other Wi-Fi cards, check
+[upstream hardware support](#supported-hardware) before choosing an Owly build.
+The MT7921 profile is opt-in and the installer checks the PCI ID.
+
 **[Build and configure the radio →](docs/frost-mt7921-setup.md)** · **[Install the picker, Dolphin Share action and Caelestia toggle →](contrib/frost-desktop/README.md)**
 
 ## Upstream Owly guide
