@@ -423,8 +423,9 @@ async fn supervise(
                     let (freq, reachable) = {
                         let ops = ops.clone();
                         let station = beside.station.clone();
+                        let require_gateway = beside.require_gateway;
                         tokio::task::spawn_blocking(move || {
-                            (ops.link_freq(&station), ops.gateway_reachable(&station))
+                            (ops.link_freq(&station), !require_gateway || ops.gateway_reachable(&station))
                         })
                         .await
                         .unwrap_or((None, false))

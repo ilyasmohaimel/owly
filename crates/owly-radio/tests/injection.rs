@@ -1539,7 +1539,7 @@ fn a_dead_holders_process_is_stopped_by_its_step() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_mt7922_runs_its_hidden_ap_with_a_24_mbit_basic_rate() {
+async fn the_mt7922_runs_its_hidden_ap_with_a_54_mbit_basic_rate() {
     // MT7922 (14c3:0616): no ad-hoc mode, and no active monitor on some
     // kernels (#14, #124).
     let fx = Fx::with(|o| {
@@ -1568,7 +1568,7 @@ async fn the_mt7922_runs_its_hidden_ap_with_a_24_mbit_basic_rate() {
         "channel=149",
         "wmm_enabled=1",
         "supported_rates=60 90 120 180 240 360 480 540",
-        "basic_rates=240",
+        "basic_rates=540",
     ] {
         assert!(conf.lines().any(|l| l == line), "{line} in {conf}");
     }

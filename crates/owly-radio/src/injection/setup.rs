@@ -44,6 +44,7 @@ pub(crate) struct Prepared {
 /// The connected station a concurrent session runs beside, and its AP's
 /// frequency: the session ends if it leaves it.
 pub(crate) struct Beside {
+    pub require_gateway: bool,
     pub station: String,
     pub freq: u32,
 }
@@ -105,7 +106,14 @@ impl Setup<'_> {
     /// station ACKs the phone's unicast.
     fn shared(&mut self) -> Result<Prepared, Error> {
         let name = self.station.name.clone();
-        let freq = self.connected_freq().ok_or_else(|| {
+        // Same-channel PAE uses the association for channel selection only.
+        // A LAN gateway can ignore ICMP while the AWDL link works.
+        let pae = self.station.quirk.tx_pae_fixrate;
+        let freq = if pae {
+            self.ops.link_freq(&name)
+        } else {
+            self.connected_freq()
+        }.ok_or_else(|| {
             Error::not_now(
                 "Wi-Fi isn't connected (or isn't passing traffic), and AirDrop shares its channel. Connect to Wi-Fi and try again.",
             )
@@ -113,6 +121,31 @@ impl Setup<'_> {
         let channel =
             social_channel(freq).ok_or_else(|| Error::not_now(probe::wrong_channel(freq)))?;
         let sta_mac = self.station_mac()?;
+
+        if self.station.quirk.tx_pae_fixrate {
+            if channel == 6 || self.ops.exists(AP) {
+                return Err(Error::not_now(
+                    "Shared PAE needs a free AP interface and 5 GHz Wi-Fi.",
+                ));
+            }
+            let mut mac = sta_mac.local();
+            mac.0[5] ^= 0x80;
+            self.mt76()?;
+            let (_, child) = self.ap_cell(mac, &[freq])?;
+            self.monitor(Kind::Monitor { active: false }, mac)?;
+            let radio = RadioConstraints {
+                channel: Channel(channel),
+                presence: Presence::Fixed,
+            };
+            let mut prepared = self.finish(Mode::Shared, radio, mac, Announce::FIXED, Some(child));
+            prepared.native.peer_sta_iface = Some(AP.to_string());
+            prepared.beside = Some(Beside {
+                require_gateway: false,
+                station: name,
+                freq,
+            });
+            return Ok(prepared);
+        }
 
         if self
             .settings
@@ -217,6 +250,7 @@ impl Setup<'_> {
         };
         let mut prepared = self.finish(Mode::Concurrent, radio, mac, Announce::FIXED, None);
         prepared.beside = Some(Beside {
+            require_gateway: true,
             station: name,
             freq: station_freq,
         });
@@ -674,10 +708,9 @@ fn write_hostapd_conf(
         extra.push_str("wmm_enabled=1\n");
     }
     // With ETH_P_PAE fixed-rate injection, mt76 picks the BSS's lowest basic
-    // rate (`ffs(conf->basic_rates) - 1`). Setting 24 Mbit/s (a mandatory
-    // 802.11a rate) on 5 GHz avoids 6 Mbit/s bottlenecking bulk transfers.
+    // rate. Use the locally tested 54 Mbit/s rate for nearby 5 GHz peers.
     if tx_pae_fixrate && channel != 6 {
-        extra.push_str("supported_rates=60 90 120 180 240 360 480 540\nbasic_rates=240\n");
+        extra.push_str("supported_rates=60 90 120 180 240 360 480 540\nbasic_rates=540\n");
     }
     let conf = format!(
         "interface={AP}\ndriver=nl80211\nssid=owly-{}\nignore_broadcast_ssid=1\nhw_mode={}\nchannel={channel}\nieee80211n=1\n{extra}beacon_int=1000\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase={}\n",

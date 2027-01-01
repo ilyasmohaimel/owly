@@ -188,6 +188,9 @@ pub fn find_station(ops: &dyn Ops, settings: &Settings) -> Result<Station, Missi
             "Wi-Fi isn't connected, so AirDrop runs in exclusive mode. Connected, it runs beside Wi-Fi and keeps it up.".into(),
         ];
     }
+    if quirk.mode == Mode::Shared && quirk.tx_pae_fixrate && ops.link_freq(&name).is_none() {
+        quirk.mode = Mode::Exclusive;
+    }
     Ok(Station {
         name,
         driver,

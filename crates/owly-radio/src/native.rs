@@ -106,6 +106,7 @@ impl Native {
             cfg,
             move || {
                 let monitor = Monitor {
+                    bulk_start: None,
                     fd: register(air)?,
                     tx_pae,
                     buf: vec![0; 16 * 1024],
@@ -139,6 +140,7 @@ impl Native {
 
 /// The monitor interface's packet socket.
 struct Monitor {
+    bulk_start: Option<std::time::Instant>,
     fd: AsyncFd<OwnedFd>,
     /// When set, inject via `sendto` with `sll_protocol = htons(ETH_P_PAE)`.
     tx_pae: Option<nix::libc::sockaddr_ll>,
@@ -171,7 +173,10 @@ impl Air for Monitor {
     }
 
     fn send(&mut self, frame: Frame) -> Result<(), Frame> {
-        let mut buf = radiotap::tx_header(frame.rate, frame.no_ack);
+        let startup = self.tx_pae.is_some() && frame.bytes.len() >= 1200
+            && !frame.to.is_multicast()
+            && self.bulk_start.get_or_insert_with(std::time::Instant::now).elapsed().as_secs() < 14;
+        let mut buf = radiotap::tx_header(frame.rate, frame.no_ack || startup);
         buf.extend_from_slice(&frame.bytes);
         let sent = match &self.tx_pae {
             Some(dest) => send_raw(self.fd.get_ref(), &buf, dest),
