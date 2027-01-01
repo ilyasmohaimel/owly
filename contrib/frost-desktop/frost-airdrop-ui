@@ -1,0 +1,499 @@
+#!/usr/bin/python3
+import json
+import os
+import shutil
+import socket
+import re
+import sys
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QProcess, QTimer, Qt, QUrl, QStandardPaths, QLockFile
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import (
+    QApplication, QWidget, QLayout, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
+    QProgressBar, QListWidget, QListWidgetItem, QFileDialog, QMessageBox,
+)
+
+HOME = Path.home()
+INBOX = HOME / 'Downloads/AirDrop'
+OWLY = shutil.which('owly') or 'owly'
+NAME = os.getenv('OWLY_DEVICE_NAME') or socket.gethostname()
+
+
+def theme():
+    try:
+        c = json.loads((HOME / '.local/state/caelestia/scheme.json').read_text())['colours']
+        return """
+        QWidget { background: #%(surfaceContainer)s; color: #%(onSurface)s; font: 14px "Google Sans Flex"; }
+        QLabel#title { font-size: 22px; font-weight: 600; }
+        QLabel#detail { color: #%(onSurfaceVariant)s; font-size: 13px; }
+        QLabel#selection { font-weight: 600; }
+        QWidget#approval { border: 1px solid #%(outline)s; border-radius: 9px; }
+        QPushButton, QListWidget { border: 1px solid transparent; border-radius: 9px;
+          background: #%(surfaceContainerHighest)s; }
+        QPushButton { min-height: 18px; padding: 8px 12px; }
+        QPushButton#quiet { background: transparent; color: #%(onSurfaceVariant)s; }
+        QPushButton#primary, QProgressBar::chunk { background: #%(primary)s; color: #%(onPrimary)s; }
+        QPushButton:hover, QPushButton:focus { border-color: #%(primary)s; }
+        QPushButton#primary:hover, QPushButton#primary:focus { border-color: #%(onPrimary)s; }
+        QPushButton:disabled, QPushButton#primary:disabled {
+          background: #%(surfaceContainerHighest)s; color: #%(outline)s; }
+        QListWidget { padding: 4px; }
+        QListWidget::item { padding: 8px 10px; border: 1px solid transparent; border-radius: 5px; }
+        QListWidget::item:selected { color: #%(onSurface)s; background: #%(surfaceContainer)s; border-color: #%(primary)s; }
+        QListWidget:focus { border-color: #%(primary)s; }
+        QProgressBar { border: 0; border-radius: 2px; background: #%(surfaceContainerHighest)s; }
+        QProgressBar::chunk { border-radius: 2px; }
+        """ % c
+    except (OSError, ValueError, KeyError):
+        return ''
+
+
+class AirDrop(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('AirDrop')
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, False)
+        self.setFixedWidth(440)
+        self.setStyleSheet(theme())
+        layout = QVBoxLayout(self)
+        layout.setSizeConstraint(QLayout.SetFixedSize)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(16)
+        top = QHBoxLayout()
+        layout.addLayout(top)
+        self.heading = QLabel('AirDrop', objectName='title')
+        top.addWidget(self.heading, 1)
+        folder = QPushButton('Open inbox', objectName='quiet')
+        folder.clicked.connect(self.open_folder)
+        folder.setToolTip(str(INBOX))
+        top.addWidget(folder)
+        self.selection = QLabel(objectName='selection')
+        self.selection.setTextFormat(Qt.PlainText)
+        self.selection.setWordWrap(True)
+        layout.addWidget(self.selection)
+        self.status = QLabel(f'Send to nearby devices or receive as {NAME}.')
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
+        self.status.setFixedWidth(392)
+        self.status.setMaximumHeight(180)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.status.setObjectName('detail')
+        layout.addWidget(self.status)
+        self.approval = QWidget(objectName='approval')
+        approval = QVBoxLayout(self.approval)
+        approval.setContentsMargins(12, 12, 12, 12)
+        approval.setSpacing(8)
+        self.offer = QLabel()
+        self.offer.setTextFormat(Qt.PlainText)
+        self.offer.setWordWrap(True)
+        approval.addWidget(self.offer)
+        choices = QHBoxLayout()
+        approval.addLayout(choices)
+        for label, accept in (('Decline', False), ('Accept', True)):
+            button = QPushButton(label, objectName='primary' if accept else 'quiet')
+            button.clicked.connect(lambda _, decision=accept: self.answer(decision))
+            choices.addWidget(button)
+        layout.addWidget(self.approval)
+        self.progress = QProgressBar()
+        self.progress.setFixedHeight(5)
+        self.progress.setTextVisible(False)
+        layout.addWidget(self.progress)
+        self.targets = QListWidget()
+        self.targets.setAccessibleName('Nearby AirDrop devices')
+        self.targets.setFixedHeight(126)
+        self.targets.currentRowChanged.connect(lambda i: self.send.setEnabled(i >= 0))
+        layout.addWidget(self.targets)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        self.receive = QPushButton('Receive for 10 min', objectName='primary')
+        self.receive.clicked.connect(lambda: self.start('receive'))
+        self.pick = QPushButton('Send files…')
+        self.pick.clicked.connect(self.choose)
+        self.send = QPushButton('Send', objectName='primary')
+        self.send.clicked.connect(self.deliver)
+        self.retry = QPushButton('Scan again')
+        self.retry.clicked.connect(lambda: self.start('browse', self.files))
+        self.cancel = QPushButton('Cancel')
+        self.cancel.clicked.connect(self.cancel_session)
+        for button in (self.receive, self.pick, self.retry, self.send, self.cancel):
+            row.addWidget(button, 1)
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self.tick)
+        self.pending = {}
+        self.receiving = {}
+        self.queued_files = None
+        self.files = []
+        self.job = self.radio = None
+        self.controls('idle')
+
+    def controls(self, mode):
+        self.mode = mode
+        for w in (self.receive, self.pick):
+            w.setVisible(mode == 'idle')
+        self.cancel.setVisible(mode != 'idle')
+        self.cancel.setText('Stop receiving' if mode == 'receive' else 'Cancel')
+        sending = mode in ('browse', 'choose', 'send', 'retry')
+        self.heading.setText('Send with AirDrop' if sending else 'Receive' if mode == 'receive' else 'AirDrop')
+        self.selection.setVisible(sending)
+        if sending:
+            names = [Path(path).name for path in self.files]
+            summary = names[0] if len(names) == 1 else f'{len(names)} files · {names[0]} and {len(names) - 1} more'
+            self.selection.setText(summary[:100] + ('…' if len(summary) > 100 else ''))
+            self.selection.setToolTip('\n'.join(names))
+        self.approval.setVisible(mode == 'receive' and bool(self.pending))
+        self.retry.setVisible(mode == 'retry')
+        self.progress.setVisible(mode == 'send' or (mode == 'receive' and bool(self.receiving)))
+        self.progress.setRange(0, 0)
+        self.targets.setVisible(mode in ('browse', 'choose'))
+        self.send.setVisible(mode in ('browse', 'choose'))
+        QTimer.singleShot(0, self.adjustSize)
+
+    def open_folder(self):
+        try:
+            INBOX.mkdir(parents=True, exist_ok=True)
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(INBOX))):
+                self.status.setText('Could not open Downloads/AirDrop.')
+        except OSError as error:
+            self.status.setText(str(error))
+
+    def choose(self):
+        files, _ = QFileDialog.getOpenFileNames(self, 'Send with AirDrop', str(HOME))
+        if files:
+            self.share(files)
+
+    def share(self, files):
+        if not files or not all(isinstance(f, str) and Path(f).is_file() for f in files):
+            self.status.setText('Select local files only. Folders cannot be sent.')
+            return
+        if self.mode == 'send' or self.receiving or self.pending:
+            self.queued_files = files
+            self.status.setText('The selected files will open after the current transfer.')
+            return
+        self.start('browse', files)
+
+    def start(self, mode, files=None):
+        self.stop('')
+        self.files = files
+        if mode == 'receive':
+            try:
+                INBOX.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                self.status.setText(str(error))
+                return
+        else:
+            if not all(Path(f).is_file() for f in files):
+                self.status.setText('Select local files only. Folders cannot be sent.')
+                return
+            self.targets.clear()
+            self.send.setEnabled(False)
+        self.controls(mode)
+        self.status.setText('Starting device discovery…' if mode == 'browse' else 'Starting receiver…')
+        self.deadline = time.monotonic() + 30
+        self.timer.start()
+        self.launch('radio', ['radio', 'up', '--json', '--for', '600'])
+
+    def launch(self, role, args):
+        proc = QProcess(self)
+        setattr(self, role, proc)
+        proc.errors = ''
+        proc.result = ''
+        proc.readyReadStandardOutput.connect(lambda: self.output(proc))
+        proc.readyReadStandardError.connect(lambda: self.diagnostics(proc))
+        proc.finished.connect(lambda code, _: self.finished(proc, code))
+        proc.errorOccurred.connect(lambda err: self.finished(proc, 1)
+                                     if err == QProcess.FailedToStart else None)
+        proc.start(OWLY, args)
+
+    def diagnostics(self, proc):
+        data = bytes(proc.readAllStandardError()).decode(errors='replace')
+        proc.errors = (proc.errors + data)[-2048:]
+        if self.mode == 'send' and proc is self.job:
+            matches = re.findall(r'(\d+) / (\d+) bytes', proc.errors)
+            if matches:
+                sent, total = map(int, matches[-1])
+                percent = min(100, 100 * sent // max(1, total))
+                if self.progress.maximum() == 100 and self.progress.value() == percent:
+                    return
+                self.progress.setRange(0, 100)
+                self.progress.setValue(percent)
+                self.status.setText(f'Sending to {self.target} · {percent}%')
+            elif 'sending to' in data:
+                self.status.setText(f'Waiting for {self.target} to accept…')
+
+    def output(self, proc):
+        while proc in (self.job, self.radio) and proc.canReadLine():
+            line = bytes(proc.readLine()).decode(errors='replace').strip()
+            if self.mode == 'send' and proc is self.job:
+                proc.result = line
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                self.stop('Unexpected response from Owly.')
+                return
+            if proc is self.radio:
+                if event.get('event') == 'ready' and self.job is None:
+                    self.deadline = time.monotonic() + 599
+                    args = [self.mode, '--json', '--name', NAME]
+                    if self.mode == 'receive':
+                        args += ['--dir', str(INBOX)]
+                    else:
+                        args += ["--seconds", "20"]
+                        self.status.setText('Looking for nearby devices…')
+                    self.launch('job', args)
+            else:
+                self.event_data(event)
+
+    def event_data(self, e):
+        kind, key = e['event'], e.get('id')
+        if kind == 'ready':
+            self.status.setText(f'Visible as {NAME}. You’ll approve each incoming transfer.')
+            self.tick()
+        elif kind == 'receiver':
+            if any(self.targets.item(i).data(Qt.UserRole)[0] == key for i in range(self.targets.count())):
+                return
+            item = QListWidgetItem(e['name'] or 'Unnamed device')
+            item.setToolTip(e.get('address', ''))
+            item.setData(Qt.UserRole, (key, e['name']))
+            self.targets.addItem(item)
+            if self.targets.count() == 1:
+                self.status.setText('Select a device to send now. Still looking for others…')
+        elif kind == 'request':
+            self.pending[key] = e
+            self.show_offer()
+            QTimer.singleShot(e['timeout'] * 1000, lambda: self.expire_offer(e))
+            QApplication.alert(self)
+        elif kind == 'withdrawn':
+            self.pending.pop(key, None)
+            self.show_offer()
+        elif kind in ('received', 'urls', 'failed'):
+            self.receiving.pop(key, None)
+            self.progress.setVisible(bool(self.receiving))
+            if kind == 'received':
+                paths = e['paths']
+                saved = Path(paths[0]).name if len(paths) == 1 else f'{len(paths)} items'
+                self.status.setText(f'Saved {saved} in Downloads/AirDrop.')
+            elif kind == 'urls':
+                self.status.setText('Received links: ' + ', '.join(e['urls']))
+            else:
+                self.status.setText('Transfer failed. ' + e['reason'])
+            if not self.receiving and not self.pending and self.queued_files:
+                self.open_queued()
+
+    def show_offer(self):
+        offer = next(iter(self.pending.values()), None)
+        self.approval.setVisible(offer is not None)
+        if offer:
+            names = offer['items']
+            summary = '\n'.join(name[:80] for name in names[:3])
+            if len(names) > 3:
+                summary += f'\n+ {len(names) - 3} more'
+            self.offer.setText(f"{offer['sender'][:80]} wants to send {len(names)} item(s)\n{summary}")
+        elif not self.receiving and self.queued_files:
+            self.open_queued()
+
+    def expire_offer(self, offer):
+        if self.pending.get(offer['id']) is offer:
+            self.pending.pop(offer['id'])
+            self.show_offer()
+
+    def answer(self, accept):
+        if not self.pending or not self.job:
+            return
+        key = next(iter(self.pending))
+        offer = self.pending.pop(key)
+        if accept:
+            self.receiving[key] = (offer['items'], self.inbox_names())
+        self.job.write((json.dumps(dict(id=key, accept=accept)) + '\n').encode())
+        if accept:
+            self.progress.setVisible(True)
+            self.status.setText('Receiving…')
+        else:
+            self.status.setText('Receiving…' if self.receiving else 'Request declined.')
+        self.show_offer()
+
+    def inbox_names(self):
+        try:
+            return {path.name for path in INBOX.iterdir() if path.is_file()}
+        except OSError:
+            return set()
+
+    def check_saved_files(self):
+        # Owly moves completed files out of staging. Match only new files
+        # from a single active offer so concurrent requests stay distinct.
+        if len(self.receiving) != 1:
+            return
+        key, (items, before) = next(iter(self.receiving.items()))
+        new = self.inbox_names() - before
+        matched = []
+        for item in items:
+            name = Path(item)
+            collision = re.escape(name.stem) + r' \([1-9][0-9]*\)' + re.escape(name.suffix)
+            found = name.name if name.name in new else next(
+                (candidate for candidate in sorted(new) if re.fullmatch(collision, candidate)), None)
+            if found is None:
+                return
+            new.remove(found)
+            matched.append(found)
+        if matched:
+            self.event_data(dict(event='received', id=key, paths=matched))
+
+    def open_queued(self):
+        files, self.queued_files = self.queued_files, None
+        if files:
+            QTimer.singleShot(0, lambda: self.share(files))
+
+    def deliver(self):
+        item = self.targets.currentItem()
+        if self.mode not in ('browse', 'choose') or item is None:
+            return
+        key, self.target = item.data(Qt.UserRole)
+        # Keep the radio lease while switching from discovery to sending.
+        scan, self.job = self.job, None
+        if scan is not None:
+            scan.terminate()
+            if not scan.waitForFinished(500):
+                scan.kill()
+                scan.waitForFinished(500)
+            scan.deleteLater()
+        self.controls('send')
+        self.status.setText(f'Connecting to {self.target}…')
+        self.launch('job', ['send', '--name', NAME, '--to', key, '--', *self.files])
+
+    def tick(self):
+        left = int(self.deadline - time.monotonic())
+        if left <= 0:
+            self.stop('AirDrop session expired.')
+        elif self.mode == 'receive' and self.job:
+            self.cancel.setText(f'Stop receiving · {left // 60}:{left % 60:02}')
+            self.check_saved_files()
+
+
+    def finished(self, proc, code):
+        if proc not in (self.radio, self.job):
+            return
+        self.output(proc)
+        self.diagnostics(proc)
+        if proc is self.job and self.mode == 'browse' and code == 0:
+            self.job = None
+            proc.deleteLater()
+            if self.targets.count():
+                self.controls('choose')
+                self.status.setText(f'Choose a device for {len(self.files)} file(s).')
+            else:
+                self.retry_send('No devices found. Unlock your iPhone and set AirDrop to Everyone for 10 Minutes.')
+        elif proc is self.job and self.mode == 'send' and proc.result == 'delivered':
+            self.stop(f'Delivered to {self.target}.')
+            self.open_queued()
+        else:
+            message = proc.result or proc.errors.strip()[-400:] or 'AirDrop session ended.'
+            if self.mode in ('browse', 'choose', 'send'):
+                if self.queued_files:
+                    self.stop(message)
+                    self.open_queued()
+                else:
+                    self.retry_send(message)
+            else:
+                self.stop(message)
+                self.open_queued()
+
+    def retry_send(self, message):
+        self.stop(message)
+        self.targets.clear()
+        self.controls('retry')
+
+    def stop(self, message):
+        self.timer.stop()
+        jobs = self.job, self.radio
+        self.job = self.radio = None
+        self.pending.clear()
+        self.receiving.clear()
+        for proc in jobs:
+            if proc:
+                if proc.state() != QProcess.NotRunning:
+                    proc.terminate()
+                    if not proc.waitForFinished(1500):
+                        proc.kill()
+                        proc.waitForFinished(500)
+                proc.deleteLater()
+        self.controls('idle')
+        self.status.setText(message)
+
+    def cancel_session(self):
+        self.queued_files = None
+        self.stop('AirDrop stopped.')
+
+    def closeEvent(self, event):
+        self.stop('')
+        event.accept()
+
+
+def run():
+    app = QApplication(sys.argv[:1])
+    app.setDesktopFileName('frost-airdrop')
+    runtime = QStandardPaths.writableLocation(QStandardPaths.RuntimeLocation)
+    address = runtime + '/frost-airdrop.sock'
+    lock = QLockFile(runtime + '/frost-airdrop.lock')
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        client = QLocalSocket()
+        client.connectToServer(address)
+        if client.waitForConnected(1200):
+            client.write(json.dumps(sys.argv[1:]).encode() + b'\n')
+            if client.bytesToWrite():
+                client.waitForBytesWritten(1000)
+            if client.bytesAvailable() or client.waitForReadyRead(2500):
+                if client.readLine() == b'ok\n':
+                    return 0
+        QMessageBox.warning(None, 'AirDrop', 'Close the current AirDrop window and try again.')
+        return 1
+
+    window = AirDrop()
+    server = QLocalServer()
+    server.setSocketOptions(QLocalServer.UserAccessOption)
+    QLocalServer.removeServer(address)
+    if not server.listen(address):
+        QMessageBox.warning(None, 'AirDrop', 'Could not start the AirDrop window.')
+        return 1
+
+    def forward():
+        socket = server.nextPendingConnection()
+
+        def read():
+            if socket.bytesAvailable() > 1024 * 1024:
+                socket.abort()
+                return
+            if not socket.canReadLine():
+                return
+            try:
+                files = json.loads(bytes(socket.readLine()))
+                if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+                    raise ValueError
+            except ValueError:
+                socket.abort()
+                return
+            socket.write(b'ok\n')
+            socket.disconnectFromServer()
+            if window.isMinimized():
+                window.showNormal()
+            window.raise_()
+            window.activateWindow()
+            if files:
+                QTimer.singleShot(0, lambda: window.share(files))
+
+        socket.disconnected.connect(socket.deleteLater)
+        socket.readyRead.connect(read)
+        read()
+
+    server.newConnection.connect(forward)
+    if sys.argv[1:]:
+        window.share(sys.argv[1:])
+    window.show()
+    return app.exec()
+
+
+if __name__ == '__main__':
+    sys.exit(run())

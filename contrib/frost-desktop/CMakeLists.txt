@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.20)
+project(FrostAirDropDesktop LANGUAGES CXX)
+include(GNUInstallDirs)
+
+option(FROST_BUILD_DOLPHIN "Build the KDE Purpose Share plugin" ON)
+if(FROST_BUILD_DOLPHIN)
+    set(FROST_QT_PLUGIN_DIR "" CACHE PATH "Qt 6 plugin directory from qtpaths --plugin-dir")
+    if(NOT IS_ABSOLUTE "${FROST_QT_PLUGIN_DIR}")
+        message(FATAL_ERROR "Set FROST_QT_PLUGIN_DIR to the absolute Qt 6 plugin directory")
+    endif()
+    add_subdirectory(purpose)
+    install(TARGETS frostairdropplugin LIBRARY DESTINATION "${FROST_QT_PLUGIN_DIR}/kf6/purpose")
+endif()
+
+install(PROGRAMS frost-airdrop-ui DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES frost-airdrop.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+install(FILES frost-airdrop.svg DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")

@@ -7,7 +7,7 @@ AirDrop between an iPhone and an Arch Linux PC with a **MediaTek MT7921** (`14c3
 | Connected on channel 149 | Shares the channel without dropping the Wi-Fi connection | Sent an 87.1 MB file to an iPhone in 35.4 s after acceptance on an earlier build |
 | Disconnected from all networks | Uses a temporary hidden AP on the enabled Wi-Fi radio | Received a 130 KB image on channel 149 with the current fallback |
 
-**[Build and configure this fork →](docs/frost-mt7921-setup.md)**
+**[Build and configure the radio →](docs/frost-mt7921-setup.md)** · **[Install the picker, Dolphin Share action and Caelestia toggle →](contrib/frost-desktop/README.md)**
 
 ## Upstream Owly guide
 

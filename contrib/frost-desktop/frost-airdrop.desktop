@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=AirDrop
+Icon=frost-airdrop
+Exec=frost-airdrop-ui %F
+Terminal=false
+NoDisplay=true

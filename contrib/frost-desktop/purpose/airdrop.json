@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Name": "AirDrop",
+        "Icon": "frost-airdrop",
+        "Description": "Send local files with AirDrop"
+    },
+    "X-Purpose-ActionDisplay": "Send with AirDrop…",
+    "X-Purpose-PluginTypes": ["Export"],
+    "X-Purpose-Constraints": []
+}

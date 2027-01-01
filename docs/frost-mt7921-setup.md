@@ -9,7 +9,7 @@ the PAE workaround from [upstream PR 149](https://github.com/t4t5/owly/pull/149)
 - **Direct mode:** If the station has no Wi-Fi association, Owly picks an allowed channel and starts its own hidden AP. No router or internet connection is needed for the transfer.
 - **Stock driver:** The local profile uses the 54 Mbps basic rate for 5 GHz PAE injection. That is a radio rate, not file throughput.
 
-Frost’s ASUS ROG Strix G513QY uses the built-in MT7921 and the stock Arch Wi-Fi driver. The desktop setup also has a local PySide6 picker, Dolphin’s **Share → Send with AirDrop…**, and a Caelestia quick toggle. The fork supplies the radio daemon and CLI. Those desktop integrations are currently local to Frost’s machine.
+Frost’s ASUS ROG Strix G513QY uses the built-in MT7921 and the stock Arch Wi-Fi driver. The desktop setup also has a local PySide6 picker, Dolphin’s **Share → Send with AirDrop…**, and a Caelestia quick toggle. The fork includes these in the optional [desktop integration](../contrib/frost-desktop/README.md).
 
 ## Install on Arch
 
